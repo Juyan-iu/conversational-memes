@@ -46,7 +46,7 @@ python download_manifest.py
 This downloads `data/collection_pool_uid_manifest.jsonl` from Google Drive:
 
 ```text
-https://drive.google.com/file/d/1z-4NvEMU5asI0j5IX9dMahbVzzNmZ_Gd/view?usp=sharing
+The link will be released upon de-anonymization.
 ```
 
 The released manifest is the upstream candidate-pool manifest. In the release
@@ -68,7 +68,7 @@ python export_uid_manifest.py \
 
 ```text
 download/
-├── download_manifest.py           # Download released manifest from Google Drive
+├── download_manifest.py           # Download released manifest from Google 
 ├── hydrate_from_uid_manifest.py   # Hydrate records and optional images by UID
 ├── map_benchmark_assets.py        # Join released labels to benchmark/distractor assets by UID
 ├── sample_uid_manifest.jsonl      # Tiny dry-run sample of the manifest format
