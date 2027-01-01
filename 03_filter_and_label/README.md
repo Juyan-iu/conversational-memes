@@ -9,144 +9,132 @@ curated candidate pool. Legacy annotation resources from earlier experiments
 are intentionally omitted because those labels are not part of the paper's
 released task.
 
-## What This Stage Does
+**Paper location:** Sec. 3.1 (Annotation); App. D (label schema and prompts), E (annotation validation), F (benchmark construction inputs)
 
-`label_pipeline.py` reads candidate records from stage 01, validates that each
-candidate image is a meme, downloads/cache media needed for annotation, and
-writes one JSONL row per accepted record. For each accepted candidate, it adds
-the meme validation result, downloaded image paths, stance attributes, and a
-visual description.
+This stage takes the meme-reply candidates retained by the MemeTector filter
+(stage `02`/`01`) and produces the labeled MemeConv records used by the
+benchmark (`04`), the generation study (`06`), and the analysis (`07`).
 
-`postprocess.py` checks the labeled output, removes clear non-English or
-mass-mention records when requested, and writes `shortage.json` for months that
-fall below the target count.
+For each retained candidate it:
 
-`refill_pipeline.py` reads `shortage.json`, samples additional candidates from
-the original collection folders, and appends replacement records to the same
-output directory using the same validation and labeling functions.
+1. Validates whether the candidate image is an internet meme (`gpt-5.4-mini`).
+2. Adds a **context-independent visual description** of the meme image.
+3. Adds **binary stance labels** (sarcastic / humorous / offensive), assigned
+   from the meme reply **together with its conversational context** (original
+   post, quoted post, and parent reply).
+4. Writes one JSON record per meme reply plus a labeled JSONL.
+
+Stance and visual descriptions are released as **silver labels**; they are not
+used in benchmark construction (neither in distractor generation nor in the
+answer key). See Appendix E for the human audit of these labels.
 
 ## Files
 
 ```text
 03_filter_and_label/
-├── label_pipeline.py                  # Main validation and labeling pipeline
-├── postprocess.py                     # Language/mass-mention cleanup and shortage report
-├── refill_pipeline.py                 # Monthly shortage refill pipeline
+├── label_filtered_records.py        # Validate + label (stance, visual) filtered records
+├── postprocess.py                   # Clean labeled_final (English filter, monthly target)
+├── export_public_labeled_release.py # Export paper-facing public labeled release
+├── make_annotation_xlsx.py          # Build human-annotation sheets for the label audit (App. E)
 ├── requirements.txt
+├── .env.example                     # OPENAI_API_KEY
 └── README.md
 ```
 
-## Input
-
-By default, `label_pipeline.py` reads candidate records from:
-
-```python
-CONFIG = {
-    "input_dirs": [
-        "../01_collection/meme_dataset_24_06",
-        "../01_collection/meme_dataset_25_02",
-        "../01_collection/meme_dataset",
-    ],
-    "output_dir": "./labeled_dataset",
-}
-```
-
-You can override the input folders with `--input`.
-
-Expected input layout:
-
-```text
-meme_dataset_*/
-├── records/
-│   └── <uid>.json
-└── index_YYYY-MM-DD.jsonl
-```
-
-## Requirements
-
-- Python 3.10+
-- OpenAI API key
-- Candidate records from stage 01
-
-Install dependencies:
+## Setup
 
 ```bash
-python -m venv label_env
-source label_env/bin/activate
 pip install -r requirements.txt
+cp .env.example .env   # then add your OPENAI_API_KEY
 ```
 
-Set your API key:
+`make_annotation_xlsx.py` additionally renders thread cards with Playwright:
 
 ```bash
-export OPENAI_API_KEY=your_openai_api_key_here
+python -m playwright install chromium
 ```
 
 ## Run
 
-Run the monthly balanced labeling job:
+### 1. Validate and label records
 
 ```bash
-python label_pipeline.py \
-  --monthly-total 20400 \
-  --output ./labeled_final
+python label_filtered_records.py \
+    --input filtered_records \
+    --out labeled_records \
+    --model gpt-5.4-mini
 ```
 
-Run a small sample:
+Key options:
+
+| Option | Purpose |
+| --- | --- |
+| `--input` | Filtered output dir, records dir, JSON, or JSONL. |
+| `--out` | Output directory for labeled records. |
+| `--model` | Labeling model (default `gpt-5.4-mini`). |
+| `--model-visual` | Optional separate model for image validation / visual description. |
+| `--validation-threshold` | Meme-validation confidence cutoff (default 0.8). |
+| `--uid` | Label only the given UID(s); can repeat. |
+| `--keep-invalid` | Keep records that fail validation, with null labels. |
+| `--allow-remote-images` | Use CDN image URLs when local images are missing. |
+
+Each record stores only paper-facing fields: `meme_validation`,
+`stance_labels`, `visual_description`, and `labeled_at`.
+
+### 2. Post-process into the final dataset
 
 ```bash
-python label_pipeline.py \
-  --sample 50 \
-  --output ./labeled_sample
+python postprocess.py                 # inspect current status
+python postprocess.py --clean         # apply English-language filter
+python postprocess.py --clean --replace  # overwrite the source file
 ```
 
-Useful options:
+### 3. Export the public labeled release
+
+```bash
+python export_public_labeled_release.py \
+    --input labeled_final/labeled_memes.jsonl \
+    --out ../download/data/labeled_release.jsonl
+```
+
+By default, internal discourse-function labels are **not** exported.
+
+### 4. (Optional) Build human-annotation sheets
+
+Used to produce the stance / visual-description audit sheets evaluated by the
+three independent annotators (Appendix E):
+
+```bash
+python make_annotation_xlsx.py \
+    --input labeled_final/labeled_memes.jsonl \
+    --output annotation_200.xlsx \
+    --n 200 --seed 42
+```
+
+## Stance labeling prompt
+
+Stance labels are produced with the meme reply **in its conversation context**.
+The prompt format is:
 
 ```text
---input DIR [DIR ...]       Override candidate dataset folders.
---monthly-total N           Target total accepted records across available months.
---sample N                  Process a random sample when not using --all or --monthly-total.
---all                       Process all loaded records.
---model MODEL               Override main and visual model together.
---model-visual MODEL        Override only the visual model.
---uid-file PATH             Process only UIDs listed in a text file.
---save-uids PATH            Save sampled UIDs for reproducible reruns.
+Classify the stance of the current meme reply in its conversation context.
+
+Previous Context:
+{context}          # [Original Post] / [Quoted Post] / [Parent Reply]
+
+Current Meme Reply Text:
+{utterance}
+
+Return ONLY JSON with boolean values for: sarcastic, humorous, offensive.
 ```
 
-## Postprocess
+See Appendix D for the full prompt and label definitions.
 
-Check status without modifying files:
+## Outputs
 
-```bash
-python postprocess.py \
-  --input ./labeled_final/labeled_memes.jsonl
-```
-
-Create a cleaned file and `shortage.json`:
-
-```bash
-python postprocess.py \
-  --input ./labeled_final/labeled_memes.jsonl \
-  --clean
-```
-
-Replace the original JSONL with the cleaned JSONL:
-
-```bash
-python postprocess.py \
-  --input ./labeled_final/labeled_memes.jsonl \
-  --clean --replace
-```
-
-## Refill
-
-Use `refill_pipeline.py` after `postprocess.py` creates `shortage.json`:
-
-```bash
-python refill_pipeline.py \
-  --shortage ./labeled_final/shortage.json \
-  --output ./labeled_final
-```
+Labeled records and images are not tracked in git (see `.gitignore`). This
+stage feeds `04_benchmark/` (benchmark construction) and `07_analysis/`
+(dataset statistics and the label audit).
 
 ## Output
 
@@ -196,5 +184,3 @@ metadata such as:
 - `postprocess.py` uses conservative language filtering: short text, slang, and
   emoji-heavy posts are usually kept, while clear non-English records and
   mass-mention posts are removed.
-- `refill_pipeline.py` reuses the same validation and labeling functions as
-  `label_pipeline.py`.
