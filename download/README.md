@@ -43,11 +43,8 @@ Create the manifest from the original collected records:
 python download_manifest.py
 ```
 
-This downloads `data/collection_pool_uid_manifest.jsonl` from Google Drive:
-
-```text
+This downloads `data/collection_pool_uid_manifest.jsonl` from an external host.
 The link will be released upon de-anonymization.
-```
 
 The released manifest is the upstream candidate-pool manifest. In the release
 described here, that pool contains 119,848 candidate meme replies before
@@ -68,11 +65,16 @@ python export_uid_manifest.py \
 
 ```text
 download/
-├── download_manifest.py           # Download released manifest from Google 
-├── hydrate_from_uid_manifest.py   # Hydrate records and optional images by UID
-├── map_benchmark_assets.py        # Join released labels to benchmark/distractor assets by UID
-├── sample_uid_manifest.jsonl      # Tiny dry-run sample of the manifest format
-└── data/                          # Put released manifests here; not required by git
+├── download_manifest.py                 # Download released UID manifest (external host)
+├── download_memetector_checkpoints.py   # Download MemeTector v4 checkpoints (external host)
+├── hydrate_from_uid_manifest.py         # Hydrate records and optional images by UID
+├── filter_with_memetector.py            # Public reproduction: filter hydrated records with MemeTector
+├── label_filtered_records.py            # Validate + label filtered records (stance, visual)
+├── hydrate_benchmark_from_uids.py       # Hydrate only the benchmark UIDs
+├── map_benchmark_assets.py              # Join released labels to benchmark/distractor assets by UID
+└── data/
+    ├── benchmark_uids.txt               # 5,000 benchmark UIDs
+    └── ...                              # Put released manifests here; not tracked by git
 ```
 
 ### Manifest Format
@@ -116,15 +118,6 @@ https://public.api.bsky.app/xrpc/app.bsky.feed.getPostThread
 ```
 
 ### Sample Runs
-
-Validate the sample manifest without network calls:
-
-```bash
-python hydrate_from_uid_manifest.py \
-  --manifest sample_uid_manifest.jsonl \
-  --out sample_hydrated \
-  --dry-run
-```
 
 Run a small real hydration job from a released manifest:
 
@@ -303,6 +296,13 @@ The full hydrated dataset can recover the correct answer image and conversation
 context, but it does not recreate the exact benchmark distractors. For
 comparable evaluation numbers, use the released benchmark download.
 
+> **Item count.** The released benchmark lists 5,000 items
+> (`data/benchmark_uids.txt`). The paper's main results (Table 3) are computed
+> over the 4,953 items that passed the corrected-construction pipeline; the
+> remaining items retain original captions where lexical recalibration did not
+> apply and are excluded from the reported selection scores. Use the released
+> `benchmark_data/` archive for numbers directly comparable to the paper.
+
 ### Benchmark UID Hydration
 
 Use `hydrate_benchmark_from_uids.py` when you have the fixed `benchmark_data/`
@@ -319,7 +319,8 @@ download/data/benchmark_uids.txt
 ```
 
 The larger 22,031-row release manifest is distributed separately as
-`labeled_release.jsonl`. Download it from the release link and place it here:
+`labeled_release.jsonl`. The download link will be released upon
+de-anonymization. Place it here:
 
 ```text
 download/data/labeled_release.jsonl
@@ -357,10 +358,16 @@ the correct answer image (`A_original.jpg`) and conversation context when the
 original public Bluesky content is still available. The distractor images
 (`B_text_distractor.jpg`, `C_visual_distractor.jpg`, and
 `D_easy_distractor.jpg`) are not redistributed in this repository because they
-are transformed from, or sampled from, public user images. To create a
-functionally equivalent benchmark, rerun the benchmark construction pipeline in
-[`../04_benchmark`](../04_benchmark/README.md). Regenerated distractors may not
-be pixel-identical to the internal evaluation archive.
+are transformed from, or sampled from, public user images.
+
+To create a functionally equivalent benchmark, rerun the benchmark construction
+pipeline in [`../04_benchmark`](../04_benchmark/README.md). This is a two-step
+process that matches the paper: first build the initial four-option items with
+`benchmark_pipeline.py`, then apply the **corrected construction** with
+`rebuild_benchmark.py` (and `recalibrate_lexical.py` for the lexical
+distractors), which equalizes construction artifacts across all four options.
+The paper's reported results use this corrected version. Regenerated distractors
+may not be pixel-identical to the internal evaluation archive.
 
 ### Benchmark Hydration Run Summary
 
