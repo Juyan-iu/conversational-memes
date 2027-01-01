@@ -1,56 +1,87 @@
 # 04_benchmark - Multiple-Choice Benchmark Construction
 
-This folder contains the benchmark-construction pipeline used after candidate
-meme replies are collected and labeled in
-[`../03_filter_and_label`](../03_filter_and_label/README.md).
+**Paper location:** Sec. 3.3.1; App. F (benchmark construction details), G (selection results)
 
-## What This Stage Does
+This stage builds the 5,000-item four-option contextual meme-selection
+benchmark from the labeled records produced in
+[`../03_filter_and_label`](../03_filter_and_label/README.md), applies the
+corrected construction used in the paper, and includes the auxiliary scripts
+used for the construction-artifact analyses.
 
-`benchmark_pipeline.py` reads labeled meme-reply records, checks that required
-posts and images are still available, extracts meme captions with OCR, and
-creates one four-option visual question per accepted meme reply.
-
-Each benchmark item contains:
+## Pipeline
 
 ```text
-A) Original meme          # correct answer
-B) Text distractor        # original caption removed and replaced with context keywords
-C) Visual distractor      # similar non-meme image with the original caption inserted
-D) Easy distractor        # random meme image
+benchmark_pipeline.py      # 1. Build four-option items (initial construction)
+      │
+      ▼
+rebuild_benchmark.py       # 2. Corrected construction (artifact-equalized)
+recalibrate_lexical.py     #    Recalibrate lexical (text) distractor captions (v5)
+      │
+      ▼
+make_eval.py               # (optional) Human-evaluation set for the benchmark audit
 ```
 
-The pipeline supports balanced monthly top-liked sampling, CLIP-based visual
-distractor search, LaMa inpainting, and resume-safe output appending.
+Each benchmark item is a four-option visual multiple-choice question:
+
+```text
+A) Original meme      # correct answer (the meme actually posted)
+B) Text distractor    # same visual template, caption replaced (lexical)
+C) Visual distractor  # similar non-meme image with the original caption
+D) Easy distractor    # random meme from another conversation
+```
 
 ## Files
 
 ```text
 04_benchmark/
-|-- benchmark_pipeline.py   # Benchmark item and distractor generation
-|-- requirements.txt
-`-- README.md
+├── benchmark_pipeline.py       # Core: four-option item + distractor generation (OCR, CLIP, LaMa)
+├── rebuild_benchmark.py        # Corrected construction: artifact equalization across all options
+├── recalibrate_lexical.py      # Regenerate lexical-distractor captions (v5)
+├── natural_caption_pilot.py    # Pilot: natural-caption fix for residual artifacts (App. F)
+├── neutralize_pilot.py         # Pilot: option-neutralization experiment (App. F)
+├── make_eval.py                # Build human-annotation evaluation sets (App. E/F)
+├── generate_viewer.py          # HTML viewer for inspecting benchmark items
+├── view_benchmark.py           # HTML viewer for benchmark results
+├── remove_ocr.py               # Utility: strip OCR rows from a viewer HTML
+├── requirements.txt
+└── README.md
 ```
 
-Generated outputs are written under the configured `output_dir` and are not
-tracked in git:
+## Setup
+
+```bash
+python -m venv bench_env
+source bench_env/bin/activate
+pip install torch torchvision --index-url https://download.pytorch.org/whl/cu121
+pip install simple-lama-inpainting     # expects Pillow 9.x
+pip install -r requirements.txt
+export OPENAI_API_KEY=...              # used for LLM caption (re)generation
+```
+
+A CUDA-capable GPU is recommended (OCR, CLIP search, and LaMa inpainting).
+
+## Run
+
+### 1. Initial construction
+
+```bash
+python benchmark_pipeline.py --target 5000 --workers 4
+```
+
+Useful options:
 
 ```text
-benchmark_data/
-|-- benchmark_summary.jsonl
-|-- pool_embeddings.npy
-|-- pool_items.json
-`-- <uid>/
-    |-- A_original.jpg
-    |-- B_text_distractor.jpg
-    |-- C_visual_distractor.jpg
-    |-- D_easy_distractor.jpg
-    `-- meta.json
+--sample N       Process the top-liked N records (test run).
+--target N       Balanced monthly benchmark with N total items.
+--month YYYY-MM  Process one month only.
+--all            Process all loaded records by descending like count.
+--output DIR     Override the output directory.
+--no-clip        Skip CLIP pool building (debugging).
+--workers N      Parallel worker count.
+--lama-res N     LaMa resolution (e.g. 256/512/768).
 ```
 
-## Input
-
-By default, `benchmark_pipeline.py` reads the labeled records from stage 03 and
-image records from stage 01:
+Input defaults (labeled records from stage 03, image records from stage 01):
 
 ```python
 CONFIG = {
@@ -66,119 +97,86 @@ CONFIG = {
 }
 ```
 
-Expected stage-01 input layout:
+### 2. Corrected construction (paper benchmark)
+
+To prevent any option from being identifiable by construction artifacts, every
+option is passed through the identical inpaint-and-render pipeline and re-encoded
+with uniform compression (App. F). `rebuild_benchmark.py` applies three
+per-item corrections: (1) gold + easy distractor pass through the same
+inpaint/render pipeline, (2) the lexical distractor caption is regenerated by an
+LLM and re-rendered, and (3) all four options are re-saved with identical JPEG
+parameters.
+
+```bash
+python rebuild_benchmark.py \
+    --src  ../05_benchmark_evaluation/data/vlmeval_converted \
+    --out  ../05_benchmark_evaluation/data/vlmeval_corrected \
+    --gen-model gpt-5.4-mini
+```
+
+To regenerate only the lexical (text) distractor captions in an existing
+corrected tree:
+
+```bash
+python recalibrate_lexical.py \
+    --orig  ../05_benchmark_evaluation/data/vlmeval_converted \
+    --tree  ../05_benchmark_evaluation/data/vlmeval_corrected \
+    --jsonl ../03_filter_and_label/labeled_final/labeled_memes.jsonl \
+    --gen-model gpt-5.4-mini
+```
+
+### 3. Construction-artifact pilots (appendix)
+
+These scripts support the construction-artifact analyses in Appendix F. They
+operate on a converted tree and write an experimental variant for the
+artifact probe in `../05_benchmark_evaluation/artifact_probe.py`.
+
+```bash
+# Natural-caption fix candidate for residual artifacts
+python natural_caption_pilot.py --src <converted_tree> --out <variant_tree> \
+    --gen-model gpt-5.4-mini
+
+# Option-neutralization experiment (advisor-suggested)
+python neutralize_pilot.py --data-root <converted_tree> --out <variant_tree> \
+    --sample 200
+```
+
+### 4. (Optional) Human-evaluation set
+
+Builds shuffled three-option sheets (gold *or* text distractor, plus visual and
+easy distractors) with a hidden answer key, used for the human validation in the
+appendix:
+
+```bash
+python make_eval.py --input ./benchmark_data --n 300
+```
+
+### Viewers
+
+Inspect benchmark items or results as HTML:
+
+```bash
+python generate_viewer.py --data benchmark_data --out viewer.html --top 30
+python view_benchmark.py  --input ./benchmark_data --output ./benchmark_viewer.html
+python remove_ocr.py viewer.html -o viewer_no_ocr.html   # strip OCR rows
+```
+
+## Output
+
+Items are written under the output directory, one folder per UID:
 
 ```text
-meme_dataset_*/
-|-- records/
-|   `-- <uid>.json
-`-- meme_images/
+benchmark_data/
+├── benchmark_summary.jsonl     # one metadata row per item (resume-safe)
+├── pool_embeddings.npy         # cached CLIP embeddings (non-meme pool)
+├── pool_items.json
+└── <uid>/
+    ├── A_original.jpg
+    ├── B_text_distractor.jpg
+    ├── C_visual_distractor.jpg
+    ├── D_easy_distractor.jpg
+    └── meta.json
 ```
 
-## Requirements
-
-- Python 3.10+
-- CUDA-capable GPU recommended for full-scale runs
-- Labeled records from stage 03
-- Candidate image records from stage 01
-- Network access for CDN availability checks and fallback image loading
-
-Install dependencies:
-
-```bash
-python -m venv bech_env
-source bech_env/bin/activate
-pip install torch torchvision --index-url https://download.pytorch.org/whl/cu121
-pip install simple-lama-inpainting
-pip install -r requirements.txt
-```
-
-`requirements.txt` pins `Pillow<10` because `simple-lama-inpainting` expects a
-Pillow 9.x-compatible environment.
-
-## Run
-
-Run a small test sample:
-
-```bash
-python benchmark_pipeline.py --sample 10
-```
-
-Build a balanced monthly benchmark with a target size:
-
-```bash
-python benchmark_pipeline.py --target 5000 --workers 4
-```
-
-Run one month:
-
-```bash
-python benchmark_pipeline.py --month 2023-09
-```
-
-Run all eligible labeled records:
-
-```bash
-python benchmark_pipeline.py --all
-```
-
-Useful options:
-
-```text
---sample N       Process the top-liked N records for a test run.
---target N       Build a balanced monthly benchmark with N total target items.
---month YYYY-MM  Process one month only.
---all            Process all loaded records in descending like-count order.
---output DIR     Override the benchmark output directory.
---no-clip        Skip CLIP pool building; mainly useful for debugging.
---workers N      Set the parallel worker count.
---lama-res N     Override LaMa resolution, such as 256, 512, or 768.
-```
-
-## Output Schema
-
-Each accepted item writes image options and a `meta.json` file:
-
-```json
-{
-  "uid": "bsky_<did_suffix>_<rkey>",
-  "month": "2024-06",
-  "orig_url": "https://...",
-  "captions": [
-    {
-      "text": "...",
-      "bbox": [10, 20, 300, 80],
-      "conf": 0.91,
-      "position": "top"
-    }
-  ],
-  "options": {
-    "A": "A_original.jpg",
-    "B": "B_text_distractor.jpg",
-    "C": "C_visual_distractor.jpg",
-    "D": "D_easy_distractor.jpg"
-  },
-  "answer": "A",
-  "context": {
-    "original_post_text": "...",
-    "parent_reply_text": "...",
-    "meme_text": "..."
-  },
-  "labels": {}
-}
-```
-
-`benchmark_summary.jsonl` appends one metadata row per successful item. Existing
-UIDs in that file are skipped on later runs, so interrupted jobs can be resumed
-with the same output directory.
-
-## Notes
-
-- Public post and CDN image availability can change over time, especially for
-  deleted or restricted content.
-- `pool_embeddings.npy` and `pool_items.json` cache CLIP embeddings for the
-  non-meme image pool. Delete both files if the source pool changes and you want
-  to rebuild the cache.
-- `--target` interleaves months after sorting each month by meme-reply like
-  count, then stops adding records from months whose quota has already been met.
-
+Generated images and caches are not tracked in git. Public post and CDN image
+availability can change over time for deleted or restricted content.
