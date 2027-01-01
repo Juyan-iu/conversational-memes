@@ -90,7 +90,7 @@ Total:   1,238
 
 Instead of retraining, you can download the released 5-fold checkpoints:
 
-[Download checkpoints](https://drive.google.com/drive/folders/1k5aMXj3_Ooyvc5aHVj6MyQHg6xA5qVkV?usp=drive_link)
+The link will be released upon de-anonymization.
 
 After downloading or training, pass the checkpoint directory to stage 01:
 
