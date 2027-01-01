@@ -36,3 +36,6 @@ yake>=0.4.8
 
 # ── OpenCV (inpainting fallback) ─────────────────────────────────
 opencv-python>=4.9.0
+
+# ── Caption regeneration (rebuild / recalibrate / pilots) ────────
+openai>=1.40.0
